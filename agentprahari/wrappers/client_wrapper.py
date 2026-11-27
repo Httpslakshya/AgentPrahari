@@ -3,7 +3,8 @@ AgentPrahari Drop-in Client Wrapper for OpenAI and LLM SDKs.
 """
 
 from __future__ import annotations
-from typing import Any, TYPE_CHECKING
+import inspect
+from typing import Any, Dict, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from agentprahari.core.engine import AgentPrahari
@@ -14,20 +15,16 @@ class ShieldedCompletions:
         self._raw_completions = raw_completions
         self._shield = shield
 
-    def create(self, *args: Any, **kwargs: Any) -> Any:
-        # Guard messages if provided
+    def _prepare_messages(self, kwargs: Dict[str, Any]) -> None:
         messages = kwargs.get("messages")
         if messages and isinstance(messages, list):
             guarded_messages = []
             for msg in messages:
                 if isinstance(msg, dict) and "content" in msg and isinstance(msg["content"], str):
-                    # Only validate messages originating from the user; developer system prompts,
-                    # assistant responses, and tool outputs should not be subjected to user input guards.
                     role = msg.get("role", "user")
                     if role == "user":
                         res = self._shield.validate_input(msg["content"])
                         res.raise_if_blocked()
-                        # Use sanitized text
                         guarded_msg = dict(msg)
                         guarded_msg["content"] = res.sanitized_content
                         guarded_messages.append(guarded_msg)
@@ -37,10 +34,7 @@ class ShieldedCompletions:
                     guarded_messages.append(msg)
             kwargs["messages"] = guarded_messages
 
-        # Call underlying LLM client
-        response = self._raw_completions.create(*args, **kwargs)
-
-        # Inspect and guard response choices
+    def _sanitize_response(self, response: Any) -> Any:
         if hasattr(response, "choices") and response.choices:
             for choice in response.choices:
                 if hasattr(choice, "message") and hasattr(choice.message, "content"):
@@ -49,8 +43,35 @@ class ShieldedCompletions:
                         out_res = self._shield.validate_output(raw_out)
                         out_res.raise_if_blocked()
                         choice.message.content = out_res.sanitized_content
-
         return response
+
+    def create(self, *args: Any, **kwargs: Any) -> Any:
+        self._prepare_messages(kwargs)
+
+        if inspect.iscoroutinefunction(self._raw_completions.create):
+            async def _async_exec():
+                resp = await self._raw_completions.create(*args, **kwargs)
+                return self._sanitize_response(resp)
+            return _async_exec()
+
+        response = self._raw_completions.create(*args, **kwargs)
+        if inspect.iscoroutine(response):
+            async def _async_wrap():
+                return self._sanitize_response(await response)
+            return _async_wrap()
+
+        return self._sanitize_response(response)
+
+    async def acreate(self, *args: Any, **kwargs: Any) -> Any:
+        """Explicit asynchronous completion creation."""
+        self._prepare_messages(kwargs)
+        raw_func = getattr(self._raw_completions, "acreate", None) or self._raw_completions.create
+        if inspect.iscoroutinefunction(raw_func):
+            raw = await raw_func(*args, **kwargs)
+        else:
+            res = raw_func(*args, **kwargs)
+            raw = await res if inspect.iscoroutine(res) else res
+        return self._sanitize_response(raw)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._raw_completions, name)

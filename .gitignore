@@ -1,32 +1,3 @@
-__pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-*.egg-info/
-dist/
-build/
-.coverage
-htmlcov/
-.env
-.env.*
-.venv/
-env/
-venv/
-
-website/
-index.html
-docs.html
-quickstart.html
-benchmarks.html
-styles.css
-script.js
-
-
-benchmark_latency.py
-benchmark_results.json
-print_report.py
-run_comprehensive_benchmark.py
-FULL_PROJECT_DOCUMENTATION.md
 # Python build artifacts
 dist/
 build/
@@ -37,7 +8,53 @@ agentprahari-*/
 # Python cache
 __pycache__/
 *.py[cod]
+*$py.class
 .pytest_cache/
 
-# Custom Agent Folder
+# Virtual environments
+.env
+.env.*
+.venv/
+env/
+venv/
+
+# Coverage
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Type checking
+.mypy_cache/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Website (served separately, not part of the library)
+website/
+
+# Root-level generated files (keep only in their proper directories)
+index.html
+docs.html
+quickstart.html
+benchmarks.html
+styles.css
+script.js
+
+# Benchmarks & one-off scripts
+benchmark_latency.py
+benchmark_results.json
+print_report.py
+run_comprehensive_benchmark.py
+FULL_PROJECT_DOCUMENTATION.md
+
+# Custom agent experiments (not part of the library)
 custom_agent/

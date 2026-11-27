@@ -5,7 +5,7 @@ Tracks cumulative token consumption and cost to halt runaway billing.
 
 from __future__ import annotations
 import threading
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from agentprahari.core.exceptions import BudgetExceededError
 
 

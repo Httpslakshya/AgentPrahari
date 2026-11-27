@@ -9,12 +9,18 @@ permissions:
   id-token: write
 
 jobs:
+  # Run the full CI pipeline first
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   publish:
     name: Build and publish package
     runs-on: ubuntu-latest
+    needs: [ci]
 
     environment:
       name: pypi
+      url: https://pypi.org/project/agentprahari/
 
     steps:
       - name: Checkout repository

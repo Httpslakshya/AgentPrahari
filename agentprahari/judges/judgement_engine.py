@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
@@ -55,30 +56,101 @@ class IntelligentJudgementEngine:
         api_key: Optional[str] = None,
         model: str = "gpt-4o-mini",
         base_url: Optional[str] = None,
-        timeout: float = 4.0,  # Fast timeout for low latency
+        timeout: float = 12.0,
     ):
-        self.api_key = api_key or os.environ.get("OPENAI_API_KEY")
         self.model = model
         self.base_url = (base_url or "https://api.openai.com/v1").rstrip("/")
+        # Auto-fill dummy key for local endpoints like Ollama (http://localhost:11434)
+        is_local = any(h in self.base_url for h in ("localhost", "127.0.0.1", "11434"))
+        self.api_key = api_key or os.environ.get("OPENAI_API_KEY") or ("ollama" if is_local else None)
         self.timeout = timeout
         self.cache = JudgementCache()
 
+    @staticmethod
+    def _extract_json(raw: str) -> Optional[Dict[str, Any]]:
+        """Robustly extract a JSON object from LLM output.
+
+        Handles:
+        - Qwen3 / DeepSeek chain-of-thought ``<think>...</think>`` blocks
+        - Markdown code fences: ```json ... ``` or ``` ... ```
+        - Plain JSON objects anywhere in the response
+        - Fallback: JSON embedded inside <think> blocks (some models put JSON only there)
+        """
+        # 1. Strip <think>...</think> reasoning blocks (Qwen3, DeepSeek-R1, etc.)
+        #    But save the think content in case we need it as a fallback
+        think_content = ""
+        think_match = re.search(r"<think>(.*?)</think>", raw, flags=re.DOTALL)
+        if think_match:
+            think_content = think_match.group(1)
+        text = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+
+        # 2. Try extracting from markdown fences: ```json { ... } ```
+        fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+        if fence_match:
+            try:
+                return json.loads(fence_match.group(1))
+            except json.JSONDecodeError:
+                pass
+
+        # 3. Find the first {...} block in the text
+        brace_match = re.search(r"(\{[^{}]*\})", text, re.DOTALL)
+        if brace_match:
+            try:
+                return json.loads(brace_match.group(1))
+            except json.JSONDecodeError:
+                pass
+
+        # 4. Try parsing the whole stripped text
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+
+        # 5. Last resort: search INSIDE the <think> block
+        #    (some models embed JSON only in their reasoning trace)
+        if think_content:
+            fence_in_think = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", think_content, re.DOTALL)
+            if fence_in_think:
+                try:
+                    return json.loads(fence_in_think.group(1))
+                except json.JSONDecodeError:
+                    pass
+            brace_in_think = re.search(r"(\{[^{}]*\})", think_content, re.DOTALL)
+            if brace_in_think:
+                try:
+                    return json.loads(brace_in_think.group(1))
+                except json.JSONDecodeError:
+                    pass
+
+        return None
+
     def _call_llm(self, system_prompt: str, user_prompt: str) -> Optional[Dict[str, Any]]:
-        """Makes a direct HTTP call returning structured JSON with fast timeout."""
+        """Makes a direct HTTP call returning structured JSON with fast timeout.
+
+        Compatible with OpenAI, Azure, Groq, Ollama, and any OpenAI-compatible endpoint.
+        For local Ollama endpoints, ``response_format`` is omitted (not supported by all
+        Ollama model builds) and ``<think>`` chain-of-thought tokens are stripped.
+        """
         if not self.api_key:
             return None
 
+        is_local = any(h in self.base_url for h in ("localhost", "127.0.0.1", "11434", "0.0.0.0"))
+
         url = f"{self.base_url}/chat/completions"
-        payload = {
+        payload: Dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.0,
-            "response_format": {"type": "json_object"},
-            "max_tokens": 150,  # Keep response short for sub-150ms execution
+            # Allow thinking models enough tokens; local models need more room for <think> blocks
+            "max_tokens": 1024 if is_local else 256,
         }
+        # response_format json_object is NOT supported by all Ollama builds — omit for local
+        if not is_local:
+            payload["response_format"] = {"type": "json_object"}
+
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             url,
@@ -86,7 +158,7 @@ class IntelligentJudgementEngine:
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
-                "User-Agent": "AgentPrahari-Judge/0.1.0",
+                "User-Agent": "AgentPrahari-Judge/0.2.0",
             },
             method="POST",
         )
@@ -95,7 +167,7 @@ class IntelligentJudgementEngine:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 res_json = json.loads(resp.read().decode("utf-8"))
                 content = res_json["choices"][0]["message"]["content"]
-                return json.loads(content)
+                return self._extract_json(content)
         except Exception:
             return None
 

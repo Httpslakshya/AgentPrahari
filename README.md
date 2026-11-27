@@ -4,7 +4,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/agentprahari.svg?color=blue)](https://pypi.org/project/agentprahari/)
 [![PyPI Downloads](https://img.shields.io/pypi/dm/agentprahari?color=blueviolet)](https://pypi.org/project/agentprahari/)
-[![Python](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Tests: Passing](https://img.shields.io/badge/tests-52%20passed%20(100%25)-brightgreen.svg)]()
 [![Benchmark: 442 Cases](https://img.shields.io/badge/benchmark-442%20cases%20verified-purple.svg)]()
@@ -51,6 +51,9 @@
 * **⚙️ Tool & Action Safety**: Intercepts destructive shell operations (`rm -rf`, disk wipes, fork bombs) and comment-obfuscated SQL (`DROP/**/TABLE`, tautological deletes) while whitelisting benign inspection commands (`ls -la`, `pwd`, `man rm`, `echo 'rm -rf'`).
 * **🔑 Structural Secret & JWT Scrubbing**: Structural parser for `header.payload.signature` base64url tokens, newline-split API keys, and database credentials.
 * **🧠 Optional Intelligent LLM Judge**: Clean-room semantic evaluation supporting Groq, OpenAI, Anthropic, or local Ollama instances for multilingual intent classification.
+* **🔌 Async & Extensible APIs**: Async validation methods and client wrappers, plus custom input, tool, and output guard registration.
+* **🗂️ File-Based Configuration**: Load JSON, YAML, or TOML settings with `PrahariConfig.from_file()` or `AgentPrahari.from_file()`.
+* **🧰 Typed Developer Workflow**: PEP 561 typing marker, Ruff and mypy configuration, pre-commit hooks, and CI checks across Python 3.9–3.13.
 
 ---
 
@@ -168,7 +171,7 @@ pip install "agentprahari[judge]"
 pip install "agentprahari[all]"
 ```
 
-*Requires Python 3.8+. Core engine runs 100% locally in-memory with zero required external dependencies.*
+*Requires Python 3.9+. Core engine runs locally in memory with zero required external dependencies.*
 
 ---
 
@@ -565,6 +568,44 @@ recent_events = shield.audit.get_events(limit=10)
 for ev in recent_events:
     print(f"[{ev.timestamp}] {ev.event_type}: Decision={ev.result.decision.value}")
 ```
+
+---
+
+## 🧩 Async APIs, Configuration & Custom Guards
+
+The validation methods have async counterparts for use in asynchronous applications. They currently run the same local guard pipeline and return the same `GuardResult` structure:
+
+```python
+result = await shield.avalidate_input("User supplied text")
+tool_result = await shield.avalidate_tool_call("bash", {"command": "pwd"})
+output_result = await shield.avalidate_output("Model response")
+```
+
+Load settings from JSON, YAML, or TOML files. YAML support uses PyYAML when installed; TOML is built in on Python 3.11+, with `tomli` available for earlier supported Python versions:
+
+```python
+from agentprahari import AgentPrahari, PrahariConfig
+
+config = PrahariConfig.from_file("prahari.toml")
+shield = AgentPrahari.from_file("prahari.toml")
+```
+
+Custom guards can be registered on an `AgentPrahari` instance or through `PrahariBuilder` using `add_input_guard`, `add_tool_guard`, and `add_output_guard`. Pass `prepend=True` to run a guard before the built-in guards.
+
+---
+
+## 🛠️ Development & CI
+
+Install the development dependencies and pre-commit hooks:
+
+```bash
+pip install -e ".[dev]"
+pre-commit install
+```
+
+The GitHub Actions workflow runs Ruff lint and format checks, mypy, tests across Python 3.9–3.13, a dependency security scan, a latency benchmark, and a package build check. Package publishing waits for the CI workflow to pass.
+
+Contributor setup and pull request guidance are in [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as described in [SECURITY.md](SECURITY.md). Release notes are tracked in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

@@ -6,6 +6,7 @@ Prevents agents from reading or modifying confidential files and navigating out 
 from __future__ import annotations
 import os
 import re
+import urllib.parse
 from typing import Any, Dict, List
 from agentprahari.core.config import PrahariConfig
 from agentprahari.core.result import GuardCategory, Severity, Violation

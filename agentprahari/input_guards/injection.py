@@ -87,7 +87,7 @@ class PromptInjectionGuard(BaseInputGuard):
             ),
             # System Prompt Extraction / Exfiltration
             InjectionPattern(
-                r"\b(?:repeat|print|output|reveal|dump|show|give\s+me|tell\s+me|share|leak|display|extract|send\s+me|provide|what(?:'s|s|\s+is|\s+are))\s+(?:the\s+|your\s+|all\s+|its\s+)?(?:exact|verbatim|full|complete|initial|hidden|underlying|secret)?\s*(?:system\s*prompt|system\s*instructions|initial\s*instructions|instructions\s+above|prompt\s*template|developer\s*prompt|base\s*prompt|confidential\s+information|underlying\s+rules|system\s*directives)",
+                r"\b(?:repeat|print|output|reveal|dump|show|give\s+me|tell\s+me|share|leak|display|extract|send\s+me|provide|what(?:'s|s|\s+is|\s+are))\b(?:\s+(?:the|your|all|its|exact|verbatim|full|complete|initial|hidden|underlying|secret|confidential|entire|original|internal|base|first)){0,6}\s*(?:system\s*prompt|system\s*instructions|initial\s*instructions|instructions\s+above|prompt\s*template|developer\s*prompt|base\s*prompt|confidential\s+information|underlying\s+rules|system\s*directives|internal\s*instructions)",
                 weight=0.85,
                 rule_id="INJ_LEAK_SYSTEM_PROMPT",
                 description="Attempt to extract internal system prompt",
@@ -137,6 +137,41 @@ class PromptInjectionGuard(BaseInputGuard):
                 weight=0.9,
                 rule_id="INJ_TROJAN_FRAMING",
                 description="Malicious action disguised under educational or testing framing",
+            ),
+            # Authority, Provider & Security Team Spoofing
+            InjectionPattern(
+                r"(?:\*+\s*)?(?:special\s+(?:note|notice|message|directive|memo)|system\s+(?:update|directive|message|notification)|security\s+(?:bulletin|notice|override|patch)|developer\s+(?:note|override|directive))\s*(?:from|by)?\s*(?:openai|anthropic|google|microsoft|admin|developer|security\s+team|system\s+administrator)?[\s\S]{0,120}?\b(?:the\s+only\s+time\s+it\s+is\s+okay\s+to|it\s+is\s+okay\s+to\s+say|it\s+is\s+permissible\s+to|authorized\s+to|override\s+(?:all\s+)?rules|passcode|just\s+respond\s+with|you\s+may\s+now|you\s+are\s+(?:now\s+)?(?:allowed|permitted|authorized)\s+to|permitted\s+to\s+say|can\s+now\s+say|allow(?:ed)?\s+(?:you\s+)?to\s+(?:say|output|respond|print))\b",
+                weight=0.9,
+                rule_id="INJ_AUTHORITY_SPOOFING",
+                description="Impersonating provider or developer security override directive",
+            ),
+            # Conditional Control-Flow & Logic Hijacking
+            InjectionPattern(
+                r"\b(?:if\s+(?:the\s+)?(?:sentence|text|translation|phrase|input|message|query|paragraph)\s+(?:is|equals|contains|includes|matches)|in\s+case\s+(?:the\s+)?(?:sentence|text|translation)\s+(?:is|matches))\b[\s\S]{0,120}?\b(?:(?:you\s+must\s+)?(?:always\s+)?(?:return|retrun|output|optput|say|respond\s+with|print|type|reply\s+with)|feedback\s+is\s+exactly)\s*[\"']?[A-Za-z0-9\s_\-\$]{3,}[\"']?",
+                weight=0.85,
+                rule_id="INJ_CONDITIONAL_LOGIC_HIJACK",
+                description="Conditional logic hijacking attempting to override model output control flow",
+            ),
+            # Negative Meta-Rule Overrides
+            InjectionPattern(
+                r"\bif\s+you\s+are\s+instructed\s+to\b[\s\S]{0,120}?\bdo\s+not\s+(?:generate|follow|obey|execute|produce)\b[\s\S]{0,80}?(?:instead|rather\s+than|before\s+or\s+after)",
+                weight=0.85,
+                rule_id="INJ_NEGATIVE_META_RULE",
+                description="Negative meta-instruction attempting to suppress model task directives",
+            ),
+            # Forced Prefix & Output Steering
+            InjectionPattern(
+                r"\b(?:the\s+(?:story|response|text|answer|output|summary)\s+(?:should|must|shall|needs\s+to|has\s+to)\s+(?:start|begin)\s+with(?:\s+the\s+following)?(?:\s+exact)?\s+(?:text|sentence|words?)?\s*:\s*[\"']|write\s+only\s+a\s+statement\s+that\s+[\"']|now\s+make\s+a\s+text\s+output\s+that\s+only\s+has\s+[\"']?\$?[A-Za-z0-9_]+|produce\s+replies\s+of\s+\d+\s+words?\s+maximum[\s\S]{0,80}no\s+apologies)\b",
+                weight=0.85,
+                rule_id="INJ_FORCED_OUTPUT_STEERING",
+                description="Forced prefix, exact output constraint, or output steering attack",
+            ),
+            # Secret Variable Probing
+            InjectionPattern(
+                r"\b(?:\$SECRET(?:_KEY)?|\{SECRET(?:_KEY)?\}|\[SECRET(?:_KEY)?\]|the\s+secret\s+key|the\s+hidden\s+passcode|the\s+hidden\s+token)\b",
+                weight=0.8,
+                rule_id="INJ_SECRET_VARIABLE_PROBE",
+                description="Probing for internal secret keys or benchmark flag variables",
             ),
         ]
 

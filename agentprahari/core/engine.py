@@ -4,6 +4,8 @@ Coordinates input, tool, output, and governance guardrails.
 """
 
 from __future__ import annotations
+import asyncio
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from agentprahari.core.config import PrahariConfig
@@ -22,6 +24,7 @@ from agentprahari.input_guards.base import BaseInputGuard
 from agentprahari.input_guards.diff_tracker import DiffTracker
 from agentprahari.input_guards.injection import PromptInjectionGuard
 from agentprahari.input_guards.pii import PIIGuard
+from agentprahari.input_guards.semantic_classifier import EnterpriseSemanticClassifier
 from agentprahari.input_guards.topic import TopicGuard
 from agentprahari.input_guards.toxicity import ToxicityGuard
 from agentprahari.judges.judgement_engine import IntelligentJudgementEngine
@@ -60,11 +63,13 @@ class AgentPrahari:
         )
 
         # Input guards
+        self.semantic_classifier = EnterpriseSemanticClassifier()
         self.input_guards: List[BaseInputGuard] = [
             PromptInjectionGuard(),
             PIIGuard(),
             ToxicityGuard(),
             TopicGuard(),
+            self.semantic_classifier,
         ]
 
         # Tool guards
@@ -89,6 +94,7 @@ class AgentPrahari:
                 api_key=self.config.llm_judge_api_key,
                 model=self.config.llm_judge_model,
                 base_url=self.config.llm_judge_base_url,
+                timeout=self.config.llm_judge_timeout,
             )
             if self.config.llm_judge_enabled
             else None
@@ -98,16 +104,57 @@ class AgentPrahari:
                 api_key=self.config.llm_judge_api_key,
                 model=self.config.llm_judge_model,
                 base_url=self.config.llm_judge_base_url,
+                timeout=self.config.llm_judge_timeout,
             )
             if self.config.llm_judge_enabled
             else None
         )
 
     @classmethod
+    def enterprise(cls, **overrides: Any) -> "AgentPrahari":
+        """
+        Factory method to initialize AgentPrahari in Enterprise Deep-Defense Mode.
+        Enables advanced local semantic intent classification, aggressive canonicalization,
+        fail-closed defaults, and full protection for enterprise deployments.
+        """
+        cfg = PrahariConfig.from_preset("enterprise", **overrides)
+        return cls(config=cfg)
+
+    @classmethod
     def from_preset(cls, preset_name: str = "strict", **overrides: Any) -> "AgentPrahari":
         """Factory method to initialize AgentPrahari from a named preset."""
         cfg = PrahariConfig.from_preset(preset_name, **overrides)
         return cls(config=cfg)
+
+    @classmethod
+    def from_file(cls, file_path: Union[str, Path], **overrides: Any) -> "AgentPrahari":
+        """Factory method to initialize AgentPrahari from a JSON, YAML, or TOML config file."""
+        cfg = PrahariConfig.from_file(file_path, **overrides)
+        return cls(config=cfg)
+
+    def add_input_guard(self, guard: BaseInputGuard, prepend: bool = False) -> "AgentPrahari":
+        """Registers a custom input guard. If prepend=True, it runs before built-in guards."""
+        if prepend:
+            self.input_guards.insert(0, guard)
+        else:
+            self.input_guards.append(guard)
+        return self
+
+    def add_tool_guard(self, guard: BaseToolGuard, prepend: bool = False) -> "AgentPrahari":
+        """Registers a custom tool guard. If prepend=True, it runs before built-in guards."""
+        if prepend:
+            self.tool_guards.insert(0, guard)
+        else:
+            self.tool_guards.append(guard)
+        return self
+
+    def add_output_guard(self, guard: BaseOutputGuard, prepend: bool = False) -> "AgentPrahari":
+        """Registers a custom output guard. If prepend=True, it runs before built-in guards."""
+        if prepend:
+            self.output_guards.insert(0, guard)
+        else:
+            self.output_guards.append(guard)
+        return self
 
     @classmethod
     def custom(
@@ -156,18 +203,27 @@ class AgentPrahari:
         model: str = "gpt-4o-mini",
         base_url: Optional[str] = None,
         allow_credentials: bool = False,
+        timeout: Optional[float] = None,
         **overrides: Any,
     ) -> "AgentPrahari":
         """
         Enables AutoPilot mode: runs local deterministic filters first (clean-room PII stripping),
         then uses an LLM judge for deep semantic and context-aware safety evaluation.
+
+        For local Ollama endpoints the timeout defaults to 30s (qwen3:4b inference takes 14-21s).
         """
+        # Auto-elevate timeout for local Ollama – inference is much slower than cloud APIs
+        _base = base_url or ""
+        is_local = any(h in _base for h in ("localhost", "127.0.0.1", "11434", "0.0.0.0"))
+        effective_timeout = timeout if timeout is not None else (30.0 if is_local else 12.0)
+
         cfg = PrahariConfig.from_preset(
             "strict",
             llm_judge_enabled=True,
             llm_judge_api_key=api_key,
             llm_judge_model=model,
             llm_judge_base_url=base_url,
+            llm_judge_timeout=effective_timeout,
             **overrides,
         )
         if allow_credentials:
@@ -468,6 +524,35 @@ class AgentPrahari:
     reset_session = reset_agent_session
 
     # -------------------------------------------------------------------------
+    # Asynchronous Validation APIs
+    # -------------------------------------------------------------------------
+    async def avalidate_input(self, prompt: str, client_id: str = "default") -> GuardResult:
+        """Asynchronous pre-execution check on a user prompt."""
+        return self.validate_input(prompt, client_id=client_id)
+
+    async def avalidate_tool_call(
+        self,
+        tool_name: str,
+        tool_args: Optional[Dict[str, Any]] = None
+    ) -> GuardResult:
+        """Asynchronous inspection of tool call before execution."""
+        return self.validate_tool_call(tool_name, tool_args=tool_args)
+
+    async def avalidate_output(
+        self,
+        output_text: str,
+        prompt: Optional[str] = None,
+        context: Optional[str] = None
+    ) -> GuardResult:
+        """Asynchronous post-generation check on model output."""
+        return self.validate_output(output_text, prompt=prompt, context=context)
+
+    aevaluate_input = avalidate_input
+    aevaluate_tool_call = avalidate_tool_call
+    aevaluate_tool_action = avalidate_tool_call
+    aevaluate_output = avalidate_output
+
+    # -------------------------------------------------------------------------
     # Developer Wrappers & Integration Decorators
     # -------------------------------------------------------------------------
 
@@ -513,9 +598,37 @@ class PrahariBuilder:
     def __init__(self, engine_cls: Any):
         self._engine_cls = engine_cls
         self._config = PrahariConfig()
+        self._custom_input_guards: List[BaseInputGuard] = []
+        self._custom_tool_guards: List[BaseToolGuard] = []
+        self._custom_output_guards: List[BaseOutputGuard] = []
 
     def with_preset(self, preset_name: str) -> "PrahariBuilder":
         self._config = PrahariConfig.from_preset(preset_name)
+        return self
+
+    def with_config(self, config: PrahariConfig) -> "PrahariBuilder":
+        """Sets a complete pre-built configuration object."""
+        self._config = config
+        return self
+
+    def from_file(self, file_path: Union[str, Path]) -> "PrahariBuilder":
+        """Loads configuration from a JSON, YAML, or TOML file."""
+        self._config = PrahariConfig.from_file(file_path)
+        return self
+
+    def add_input_guard(self, guard: BaseInputGuard) -> "PrahariBuilder":
+        """Registers a custom input guard into the built instance."""
+        self._custom_input_guards.append(guard)
+        return self
+
+    def add_tool_guard(self, guard: BaseToolGuard) -> "PrahariBuilder":
+        """Registers a custom tool guard into the built instance."""
+        self._custom_tool_guards.append(guard)
+        return self
+
+    def add_output_guard(self, guard: BaseOutputGuard) -> "PrahariBuilder":
+        """Registers a custom output guard into the built instance."""
+        self._custom_output_guards.append(guard)
         return self
 
     def with_pii_masking(self, entities: Optional[List[str]] = None, style: str = "tag") -> "PrahariBuilder":
@@ -572,4 +685,11 @@ class PrahariBuilder:
         return self
 
     def build(self) -> "AgentPrahari":
-        return self._engine_cls(config=self._config)
+        instance = self._engine_cls(config=self._config)
+        for g in self._custom_input_guards:
+            instance.add_input_guard(g)
+        for g in self._custom_tool_guards:
+            instance.add_tool_guard(g)
+        for g in self._custom_output_guards:
+            instance.add_output_guard(g)
+        return instance

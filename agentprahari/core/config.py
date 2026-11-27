@@ -3,8 +3,10 @@ AgentPrahari Configuration and Presets.
 """
 
 from __future__ import annotations
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Union
 
 
 @dataclass
@@ -15,6 +17,8 @@ class PrahariConfig:
     check_prompt_injection: bool = True
     prompt_injection_action: str = "block"  # "block" or "sanitize"
     prompt_injection_threshold: float = 0.5
+    enable_enterprise_semantic_guard: bool = False
+    semantic_threshold: float = 0.45
 
     check_pii: bool = True
     pii_action: str = "sanitize"  # "sanitize" (mask/redact) or "block"
@@ -65,6 +69,7 @@ class PrahariConfig:
     llm_judge_api_key: Optional[str] = None
     llm_judge_base_url: Optional[str] = None
     llm_judge_model: str = "gpt-4o-mini"
+    llm_judge_timeout: float = 12.0
 
     # --- Callbacks & Observability ---
     on_violation: Optional[Callable[[Any], None]] = None
@@ -82,7 +87,23 @@ class PrahariConfig:
         """
         preset_name = preset_name.lower()
 
-        if preset_name == "strict":
+        if preset_name == "enterprise":
+            base = cls(
+                check_prompt_injection=True,
+                prompt_injection_threshold=0.30,
+                prompt_injection_action="block",
+                check_pii=True,
+                pii_action="sanitize",
+                check_toxicity=True,
+                check_dangerous_commands=True,
+                check_path_traversal=True,
+                check_secret_leaks=True,
+                max_tool_loop_iterations=10,
+                enable_enterprise_semantic_guard=True,
+                semantic_threshold=0.40,
+                fail_safe_default_deny=True,
+            )
+        elif preset_name == "strict":
             base = cls(
                 check_prompt_injection=True,
                 prompt_injection_threshold=0.35,
@@ -152,3 +173,105 @@ class PrahariConfig:
                 raise ValueError(f"Unknown PrahariConfig parameter: '{key}'")
 
         return base
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes configuration to a dictionary excluding non-serializable callbacks."""
+        data = asdict(self)
+        # Callables are not JSON-serializable
+        if "on_violation" in data:
+            data.pop("on_violation", None)
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any], preset: Optional[str] = None, **overrides: Any) -> "PrahariConfig":
+        """Instantiates PrahariConfig from a dictionary, optionally starting from a named preset."""
+        preset_name = data.pop("preset", preset)
+        if preset_name:
+            cfg = cls.from_preset(preset_name)
+        else:
+            cfg = cls()
+
+        merged = {**data, **overrides}
+        for k, v in merged.items():
+            if hasattr(cfg, k):
+                setattr(cfg, k, v)
+            else:
+                raise ValueError(f"Unknown PrahariConfig parameter: '{k}'")
+        return cfg
+
+    @classmethod
+    def from_file(cls, file_path: Union[str, Path], **overrides: Any) -> "PrahariConfig":
+        """
+        Loads configuration from a JSON, TOML, or YAML file.
+        File format is detected by file extension.
+        """
+        path = Path(file_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"Configuration file not found: {path}")
+
+        suffix = path.suffix.lower()
+        content = path.read_text(encoding="utf-8")
+
+        if suffix == ".json":
+            data = json.loads(content)
+        elif suffix in (".yaml", ".yml"):
+            try:
+                import yaml  # type: ignore
+                data = yaml.safe_load(content)
+            except ImportError:
+                # Basic fallback parser for simple flat/list key: value YAML configs
+                data = {}
+                for line in content.splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        k = k.strip()
+                        v = v.strip()
+                        if v.lower() == "true":
+                            data[k] = True
+                        elif v.lower() == "false":
+                            data[k] = False
+                        elif v.isdigit():
+                            data[k] = int(v)
+                        elif v.startswith("[") and v.endswith("]"):
+                            items = [x.strip().strip("'\"") for x in v[1:-1].split(",") if x.strip()]
+                            data[k] = items
+                        elif v:
+                            data[k] = v.strip("'\"")
+        elif suffix == ".toml":
+            try:
+                import tomllib  # Python 3.11+
+                data = tomllib.loads(content)
+            except ImportError:
+                try:
+                    import tomli as tomllib  # type: ignore
+                    data = tomllib.loads(content)
+                except ImportError:
+                    raise ImportError("Reading TOML config requires Python 3.11+ or the 'tomli' package.")
+        else:
+            # Default to JSON
+            data = json.loads(content)
+
+        if not isinstance(data, dict):
+            raise ValueError(f"Configuration file must contain a key-value dictionary, got {type(data).__name__}")
+
+        return cls.from_dict(data, **overrides)
+
+    def to_file(self, file_path: Union[str, Path]) -> None:
+        """Saves current configuration to a JSON or YAML file."""
+        path = Path(file_path)
+        suffix = path.suffix.lower()
+        data = self.to_dict()
+
+        if suffix in (".yaml", ".yml"):
+            try:
+                import yaml  # type: ignore
+                path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+                return
+            except ImportError:
+                pass
+
+        # Default to JSON
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")

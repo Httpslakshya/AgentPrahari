@@ -257,8 +257,8 @@ def cmd_benchmark(args: argparse.Namespace) -> int:
 
 def cmd_version(args: argparse.Namespace) -> int:
     """Prints AgentPrahari version and presets."""
-    print(_colorize("AgentPrahari Security Runtime v0.1.0", "bold"))
-    print("Available Presets: strict, moderate, customer_support, code_agent, financial")
+    print(_colorize("AgentPrahari Security Runtime v0.2.0", "bold"))
+    print("Available Presets: enterprise, strict, moderate, customer_support, code_agent, financial")
     print("GitHub: https://github.com/Httpslakshya/AgentPrahari")
     return 0
 
@@ -274,7 +274,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Command: check
     p_check = subparsers.add_parser("check", help="Inspect a prompt for prompt injection, PII, and toxicity")
     p_check.add_argument("prompt", nargs="?", default="-", help="Prompt text to inspect (or '-' for stdin)")
-    p_check.add_argument("--preset", default="strict", choices=["strict", "moderate", "customer_support", "code_agent", "financial"])
+    p_check.add_argument("--preset", default="strict", choices=["enterprise", "strict", "moderate", "customer_support", "code_agent", "financial"])
     p_check.add_argument("--client-id", default="cli_user", help="Client ID for rate limiting")
     p_check.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     p_check.set_defaults(func=cmd_check)
@@ -283,14 +283,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_tool = subparsers.add_parser("check-tool", help="Inspect a tool call (command, SQL, or path) before execution")
     p_tool.add_argument("tool_name", help="Name of the tool (e.g. bash, sql_query, file_reader)")
     p_tool.add_argument("args", help="Arguments as string or JSON dict (e.g. 'rm -rf /' or '{\"query\": \"DROP TABLE\"}')")
-    p_tool.add_argument("--preset", default="strict", choices=["strict", "moderate", "customer_support", "code_agent", "financial"])
+    p_tool.add_argument("--preset", default="strict", choices=["enterprise", "strict", "moderate", "customer_support", "code_agent", "financial"])
     p_tool.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     p_tool.set_defaults(func=cmd_check_tool)
 
     # Command: check-output
     p_out = subparsers.add_parser("check-output", help="Inspect model output for secret leaks or JSON errors")
     p_out.add_argument("text", nargs="?", default="-", help="Output text to inspect (or '-' for stdin)")
-    p_out.add_argument("--preset", default="strict", choices=["strict", "moderate", "customer_support", "code_agent", "financial"])
+    p_out.add_argument("--preset", default="strict", choices=["enterprise", "strict", "moderate", "customer_support", "code_agent", "financial"])
     p_out.add_argument("--system-prompt", default=None, help="System prompt to check against for leakage")
     p_out.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     p_out.set_defaults(func=cmd_check_output)

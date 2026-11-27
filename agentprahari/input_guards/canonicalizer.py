@@ -161,10 +161,22 @@ def canonicalize(text: str, max_len: int = 200_000) -> CanonicalizedText:
             applied.append("html_entities_decoded")
             current = html_decoded
 
+    # 6. De-escape character-level backslash evasion (e.g. \\h\\a\\v\\e)
+    de_slashed = None
+    if "\\" in current:
+        cleaned = re.sub(r"\\([a-zA-Z\s])", r"\1", current)
+        cleaned = re.sub(r"\\+", " ", cleaned).strip()
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        if cleaned and cleaned != current:
+            applied.append("slash_escapes_cleaned")
+            de_slashed = cleaned
+
     # Build representation set
     reps = [text]
     if current != text:
         reps.append(current)
+    if de_slashed and de_slashed not in reps:
+        reps.append(de_slashed)
 
     # 6. Homoglyph / leetspeak representation
     homoglyph_rep = current.translate(HOMOGLYPH_MAP)
