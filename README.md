@@ -626,6 +626,10 @@ The runtime enforces which registered tools the agent may request. Its generic h
 
 For command execution, AgentPrahari provides an opt-in Docker backend. It runs commands with networking disabled, a read-only container root, no Linux capabilities, `no-new-privileges`, a non-root UID, CPU/memory/process limits, bounded output, and only the configured workspace mounted. The Docker image must already be present locally; pin it by digest in production. Keep secrets and files outside the mounted workspace. The Docker daemon and host kernel are trusted parts of this boundary.
 
+#### Why this boundary matters
+
+Prompt and tool-call checks decide whether an action looks suspicious. The sandbox additionally limits what the command process can access if a check misses something. This lets a coding agent edit and test the assigned project while commands stay confined to that workspace. The sandbox is opt-in and adds container startup overhead; it intentionally disables network access, so prepare dependencies in the approved image or provide external access through a separately controlled tool. The sub-millisecond guardrail benchmark does not include container startup or command execution time.
+
 ```python
 from agentprahari import (
     AgentPrahari, DockerSandbox, PrahariRuntime,
@@ -706,6 +710,14 @@ Run the unit and regression test suite:
 
 ```bash
 python -m pytest tests/ -v
+```
+
+Run the Docker integration tests that exercise the operating-system boundary (requires Docker Engine and the `python:3.12-slim` image already available locally):
+
+```powershell
+$env:AGENTPRAHARI_RUN_DOCKER_TESTS = "1"
+pytest tests/test_sandbox.py -q
+Remove-Item Env:\AGENTPRAHARI_RUN_DOCKER_TESTS
 ```
 
 Run the 442-case comprehensive security benchmark:
