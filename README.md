@@ -22,7 +22,7 @@
 - [442-Case Security Benchmark Results](#-442-case-security-benchmark-results)
 - [Local In-Memory Latency Benchmarks](#-local-in-memory-latency-benchmarks)
 - [Installation](#-installation)
-- [10-Second Sandbox & CLI](#-10-second-sandbox--cli)
+- [10-Second Security Checks & CLI](#-10-second-security-checks--cli)
 - [Step-by-Step Implementation Tutorials](#️-step-by-step-implementation-tutorials)
   - [Tutorial 1: The 1-Line Drop-In: Wrap OpenAI / Anthropic (shield.wrap)](#-tutorial-1-the-1-line-drop-in-wrap-openai--anthropic-shieldwrap)
   - [Tutorial 2: Native FastAPI / ASGI Middleware (PrahariMiddleware)](#-tutorial-2-native-fastapi--asgi-middleware-praharimiddleware)
@@ -36,6 +36,7 @@
   - [Custom Layer Toggling](#custom-layer-toggling)
   - [Autopilot with Clean-Room Privacy](#autopilot-with-clean-room-privacy)
 - [Governance & Audit Logging](#-governance--audit-logging)
+- [Managed Tool Execution Boundary](#-managed-tool-execution-boundary)
 - [Running Tests & Benchmarks](#-running-tests--benchmarks)
 - [License](#-license)
 
@@ -175,7 +176,7 @@ pip install "agentprahari[all]"
 
 ---
 
-## ⚡ 10-Second Sandbox & CLI
+## ⚡ 10-Second Security Checks & CLI
 
 Try out AgentPrahari instantly in your terminal without writing a single line of Python:
 
@@ -482,7 +483,8 @@ shield = AgentPrahari.from_preset("strict")
 
 @shield.protect(inputs=["user_query"], show_diff_on_sanitize=True)
 def run_agent(user_query: str) -> str:
-    # user_query is guaranteed clean and safe before reaching your code!
+    # Input checks run before the function; treat their result as a guardrail,
+    # not as proof that later tool execution is OS-isolated.
     return f"Response to: {user_query}"
 
 # Safe call
@@ -571,6 +573,95 @@ for ev in recent_events:
 
 ---
 
+## 🔐 Managed Tool Execution Boundary
+
+`PrahariRuntime` is the managed dispatcher for agent tools. It denies unregistered tools, checks each registered tool's declared capabilities against an explicit allowlist, runs AgentPrahari's existing tool guards, and supports separate, signed, short-lived approvals bound to the exact tool, arguments, and subject. Approval fields inside model-supplied arguments are rejected.
+
+```python
+from agentprahari import AgentPrahari, PrahariRuntime, WORKSPACE_READ, WORKSPACE_WRITE
+
+shield = AgentPrahari.from_preset("code_agent")
+runtime = PrahariRuntime(
+    shield,
+    allowed_capabilities=frozenset({WORKSPACE_READ, WORKSPACE_WRITE}),
+)
+
+# Register application-owned functions that constrain operations to the project.
+runtime.register("read_project_file", read_project_file,
+                 capabilities=frozenset({WORKSPACE_READ}))
+runtime.register("write_project_file", write_project_file,
+                 capabilities=frozenset({WORKSPACE_WRITE}))
+runtime.seal()  # Freeze registrations before exposing the runtime to the agent.
+
+# The agent dispatcher calls runtime.execute(), never a raw handler.
+text = runtime.execute("read_project_file", {"path": "README.md"})
+```
+
+For sensitive tools, keep `ApprovalIssuer` in the trusted application approval flow and pass only its verifier to the runtime. Issue a grant after a human approves the concrete action:
+
+```python
+from agentprahari import ApprovalIssuer, PROCESS_EXECUTE
+
+approval_issuer = ApprovalIssuer()  # Keep this in trusted application code.
+runtime = PrahariRuntime(
+    shield,
+    allowed_capabilities=frozenset({WORKSPACE_READ, WORKSPACE_WRITE, PROCESS_EXECUTE}),
+    approval_verifier=approval_issuer.verifier(),
+)
+runtime.register("publish_release", publish_release,
+                 capabilities=frozenset({PROCESS_EXECUTE}), requires_approval=True)
+runtime.seal()
+
+args = {"version": "1.2.3"}
+# Call only after the trusted UI confirms this exact action for this subject.
+grant = approval_issuer.issue("publish_release", args, subject="alice")
+runtime.execute("publish_release", args, subject="alice", approval=grant)
+```
+
+### Security boundary and deployment requirements
+
+The runtime enforces which registered tools the agent may request. Its generic handlers are trusted application code: capability declarations do not sandbox arbitrary Python, shell commands, or network clients. For command execution, use the Docker backend below. Do not give the agent a second direct path to the host shell or filesystem. For local coding agents, ordinary read/write/test tools can be enabled within the project scope; destructive or out-of-scope operations should use a separate approval-gated tool. See [the execution boundary and its assumptions](docs/EXECUTION_BOUNDARY.md).
+
+### Docker-isolated command tool
+
+For command execution, AgentPrahari provides an opt-in Docker backend. It runs commands with networking disabled, a read-only container root, no Linux capabilities, `no-new-privileges`, a non-root UID, CPU/memory/process limits, bounded output, and only the configured workspace mounted. The Docker image must already be present locally; pin it by digest in production. Keep secrets and files outside the mounted workspace. The Docker daemon and host kernel are trusted parts of this boundary.
+
+```python
+from agentprahari import (
+    AgentPrahari, DockerSandbox, PrahariRuntime,
+    PROCESS_EXECUTE, WORKSPACE_DELETE, WORKSPACE_READ, WORKSPACE_WRITE,
+)
+
+shield = AgentPrahari.from_preset("code_agent")
+sandbox = DockerSandbox(
+    workspace="./my-project",
+    image="python:3.12-slim",  # Pin to an approved digest in production.
+    read_only_workspace=False,
+)
+runtime = PrahariRuntime(
+    shield,
+    allowed_capabilities=frozenset({
+        PROCESS_EXECUTE, WORKSPACE_READ, WORKSPACE_WRITE, WORKSPACE_DELETE,
+    }),
+)
+sandbox.register_command_tool(runtime, name="run_in_sandbox")
+runtime.seal()
+
+# Commands use argv and execute inside the container, never on the host shell.
+result = runtime.execute(
+    "run_in_sandbox",
+    {"argv": ["python", "-m", "pytest"], "cwd": "."},
+)
+```
+
+The writable workspace grant permits modifying and deleting files within the mounted project. Use `read_only_workspace=True` and grant only `PROCESS_EXECUTE` plus `WORKSPACE_READ` when changes are unnecessary. This backend does not constrain other host tools registered by the application; do not expose a parallel unsandboxed shell or filesystem tool to the agent. Docker Engine must be installed and running. Without the sandbox backend, generic registered Python handlers remain trusted application code and are not OS-isolated.
+
+The default approval replay protection is process-local. Multi-worker deployments must provide a shared atomic replay-store callback to `ApprovalIssuer.verifier()` and provision the signing secret through their secret manager. The `subject` passed to `execute()` must come from trusted authentication/session context, never from model-generated arguments.
+
+The legacy `validate_tool_call()` API remains a policy check only; it does not execute a tool and cannot itself enforce an execution boundary. Use `PrahariRuntime` as the single tool dispatcher for managed integrations.
+
+---
+
 ## 🧩 Async APIs, Configuration & Custom Guards
 
 The validation methods have async counterparts for use in asynchronous applications. They currently run the same local guard pipeline and return the same `GuardResult` structure:
@@ -611,7 +702,7 @@ Contributor setup and pull request guidance are in [CONTRIBUTING.md](CONTRIBUTIN
 
 ## 🧪 Running Tests & Benchmarks
 
-Run the complete 52-case unit and regression test suite:
+Run the unit and regression test suite:
 
 ```bash
 python -m pytest tests/ -v

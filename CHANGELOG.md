@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Managed `PrahariRuntime` dispatcher with deny-by-default tool registration, sealed capability allowlists, and execution through registered handlers only.
+- Signed, expiring, single-use approval grants bound to tool name, exact JSON arguments, and subject identity.
+- Opt-in `DockerSandbox` backend for network-isolated, non-root command execution with a workspace-only bind mount and CPU, memory, process, timeout, and output limits.
+- Explicit documentation separating in-process tool authorization from OS/container isolation requirements.
+- Tests for sandbox policy construction, command argument validation, workspace path boundaries, and managed runtime dispatch.
+
 ## [0.2.0] - 2026-11-23
 
 ### Added
